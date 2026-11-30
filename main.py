@@ -29,6 +29,28 @@ BASE_URL = "https://mariopartylegacy.com"
 CACHE_DIR = FilePath(__file__).parent / "cache"
 IMAGE_CACHE_DIR = CACHE_DIR / "images"
 
+# XenForo resource list order values (sortBy query flag)
+SORT_BY_OPTIONS = {
+    1: "last_update",       # Last updated (default)
+    2: "resource_date",     # Release date
+    3: "rating_weighted",   # Rating
+    4: "title",             # Alphabetical
+    5: "download_count",    # Downloads
+}
+
+# Sort direction (direction query flag)
+DIRECTION_OPTIONS = {
+    1: "desc",
+    2: "asc",
+}
+
+# Game prefix filters (game query flag -> prefix_id)
+GAME_PREFIX_OPTIONS = {
+    1: 1,  # MP1
+    2: 2,  # MP2
+    3: 3,  # MP3
+}
+
 def _project_icon_source_url(project_id: int) -> str:
     return f"{BASE_URL}/forum/data/resource_icons/0/{project_id}.jpg"
 
@@ -79,8 +101,21 @@ def _parse_top_board_item(item):
             board['updated'] = value
     return board
 
-def _scrape_top_boards_page(page: int):
-    url = f"https://www.mariopartylegacy.com/forum/downloads/categories/boards.1/?page={page}"
+def _scrape_top_boards_page(page: int, sort_by: int = 1, direction: int = 1, game: int = None):
+    params = [f"page={page}"]
+
+    order = SORT_BY_OPTIONS.get(sort_by, SORT_BY_OPTIONS[1])
+    dir_value = DIRECTION_OPTIONS.get(direction, DIRECTION_OPTIONS[1])
+
+    # XenForo defaults to last_update + desc; only send overrides
+    if order != "last_update":
+        params.append(f"order={order}")
+    if dir_value != "desc":
+        params.append(f"direction={dir_value}")
+    if game is not None and game in GAME_PREFIX_OPTIONS:
+        params.append(f"prefix_id={GAME_PREFIX_OPTIONS[game]}")
+
+    url = f"https://www.mariopartylegacy.com/forum/downloads/categories/boards.1/?{'&'.join(params)}"
     response = requests.get(url)
     response.raise_for_status()
     soup = BeautifulSoup(response.text, 'html.parser')
@@ -382,13 +417,31 @@ async def search_for_projects(
 async def get_top_boards(
     max: int = Query(50, description="Maximum number of boards to return"),
     offset: int = Query(0, ge=0, description="Number of boards to skip before returning results"),
+    sortBy: int = Query(
+        1,
+        ge=1,
+        le=5,
+        description="Sort field: 1=last updated (default), 2=release date, 3=rating, 4=alphabetical, 5=downloads",
+    ),
+    direction: int = Query(
+        1,
+        ge=1,
+        le=2,
+        description="Sort direction: 1=desc (default), 2=asc",
+    ),
+    game: int = Query(
+        None,
+        ge=1,
+        le=3,
+        description="Game filter: 1=MP1, 2=MP2, 3=MP3",
+    ),
 ):
     boards = []
     page = 1
     safety_limit = 100
     needed = offset + max
     while len(boards) < needed and page <= safety_limit:
-        page_boards = _scrape_top_boards_page(page)
+        page_boards = _scrape_top_boards_page(page, sort_by=sortBy, direction=direction, game=game)
         if not page_boards:
             break
         boards.extend(page_boards)
